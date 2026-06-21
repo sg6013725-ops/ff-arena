@@ -1,0 +1,969 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🔥 FF Arena — Free Fire Tournament</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    *{margin:0;padding:0;box-sizing:border-box}
+    body{background:#07070f;color:#e8e8f0;font-family:"Segoe UI",sans-serif}
+    ::-webkit-scrollbar{width:4px;height:4px}
+    ::-webkit-scrollbar-thumb{background:#ff6b00;border-radius:4px}
+    input:focus,select:focus{border-color:#ff6b00!important;outline:none}
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+// ─── CONFIG ───────────────────────────────────────────────
+const OWNER_UPI = "7348158306-3@ybl";
+const MODES = [
+  { id: "1v1", label: "1 vs 1", icon: "⚔️", teamSize: 1, totalPlayers: 2, entryFee: 30, prize1st: 50, prize2nd: 0, prizeLabel: "Winner ₹50" },
+  { id: "2v2", label: "2 vs 2", icon: "👥", teamSize: 2, totalPlayers: 4, entryFee: 30, prize1st: 90, prize2nd: 0, prizeLabel: "Team ₹90" },
+  { id: "4v4", label: "4 vs 4 Clash", icon: "🛡️", teamSize: 4, totalPlayers: 8, entryFee: 30, prize1st: 180, prize2nd: 0, prizeLabel: "Team ₹180" },
+  { id: "squad", label: "Bermuda Squad", icon: "🏝️", teamSize: 4, totalPlayers: 40, entryFee: 30, prize1st: 300, prize2nd: 150, prizeLabel: "1st ₹300 · 2nd ₹150" },
+];
+
+function getNextSlots() {
+  const now = new Date(); const slots = [];
+  for (let i = 0; i < 5; i++) {
+    const d = new Date(now);
+    const next = Math.ceil((d.getMinutes() + 1 + i * 30) / 30) * 30;
+    d.setMinutes(next, 0, 0); slots.push(d);
+  }
+  return slots;
+}
+
+function generateTournaments() {
+  const slots = getNextSlots(); const list = [];
+  MODES.forEach(mode => {
+    slots.forEach((time, i) => {
+      const filled = Math.floor(Math.random() * (mode.totalPlayers * 0.7));
+      list.push({ id: `${mode.id}-${i}`, ...mode, map: "Bermuda", startTime: new Date(time), filled: Math.min(filled, mode.totalPlayers - 1), roomId: "", roomPass: "", resultUploaded: false, winners: [] });
+    });
+  });
+  return list.sort((a, b) => a.startTime - b.startTime);
+}
+
+function fmt(d) { return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }); }
+function fmtDate(d) { return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" }); }
+function fmtMs(ms) {
+  if (ms <= 0) return "LIVE 🔴";
+  const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), s = Math.floor((ms % 60000) / 1000);
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+// ─── DESIGN TOKENS ────────────────────────────────────────
+const C = {
+  bg: "#07070f", bg2: "#0d0d1a", bg3: "#13131f", card: "#111120",
+  border: "#1e1e3a", borderHL: "#ff6b00",
+  orange: "#ff6b00", orangeL: "#ff9800", gold: "#ffbe00",
+  green: "#00e676", red: "#ff5252", blue: "#4fc3f7",
+  text: "#e8e8f0", muted: "#666", dim: "#444",
+};
+
+const S = {
+  app: { minHeight: "100vh", background: C.bg, color: C.text, fontFamily: "'Segoe UI',sans-serif", overflowX: "hidden" },
+  nav: { background: `linear-gradient(90deg,${C.bg2},#1a0a2e)`, borderBottom: `2px solid ${C.orange}`, padding: "0 14px", display: "flex", alignItems: "center", justifyContent: "space-between", position: "sticky", top: 0, zIndex: 200, height: 52 },
+  navLogo: { fontSize: 18, fontWeight: 900, color: C.orange, letterSpacing: 2 },
+  tabs: { display: "flex", background: C.bg2, borderBottom: `1px solid ${C.border}`, overflowX: "auto", position: "sticky", top: 52, zIndex: 100 },
+  tab: (a) => ({ padding: "10px 14px", background: "none", border: "none", borderBottom: a ? `3px solid ${C.orange}` : "3px solid transparent", color: a ? C.orange : C.muted, fontWeight: 700, fontSize: 12, cursor: "pointer", whiteSpace: "nowrap", transition: "all 0.15s" }),
+  page: { maxWidth: 680, margin: "0 auto", padding: "14px 12px 80px" },
+  card: { background: C.card, border: `1px solid ${C.border}`, borderRadius: 14, padding: 16, marginBottom: 12 },
+  cardHL: { background: `linear-gradient(135deg,#1a0a2e,#0d1a2e)`, border: `1px solid ${C.orange}`, borderRadius: 14, padding: 16, marginBottom: 12 },
+  cardGreen: { background: `linear-gradient(135deg,#001a0d,#0a1a05)`, border: `2px solid ${C.green}`, borderRadius: 14, padding: 16, marginBottom: 12 },
+  btn: (v, full) => {
+    const base = { padding: "10px 20px", borderRadius: 8, border: "none", fontWeight: 800, fontSize: 14, cursor: "pointer", width: full ? "100%" : "auto", transition: "opacity 0.15s", display: "inline-block", textAlign: "center" };
+    if (v === "primary") return { ...base, background: `linear-gradient(90deg,${C.orange},${C.orangeL})`, color: "#fff" };
+    if (v === "green") return { ...base, background: C.green, color: "#000" };
+    if (v === "outline") return { ...base, background: "transparent", border: `1px solid ${C.orange}`, color: C.orange };
+    if (v === "ghost") return { ...base, background: C.bg2, color: C.muted, padding: "7px 14px", fontSize: 13 };
+    if (v === "sm") return { ...base, background: C.orange, color: "#fff", padding: "6px 14px", fontSize: 12 };
+    if (v === "smg") return { ...base, background: C.green, color: "#000", padding: "6px 14px", fontSize: 12 };
+    if (v === "smr") return { ...base, background: "#2e0d0d", color: C.red, border: `1px solid ${C.red}44`, padding: "6px 14px", fontSize: 12 };
+    return { ...base, background: C.bg3, color: C.muted };
+  },
+  input: { width: "100%", background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, padding: "10px 12px", color: C.text, fontSize: 14, marginBottom: 10, boxSizing: "border-box", outline: "none" },
+  label: { display: "block", fontSize: 12, color: C.muted, marginBottom: 3, fontWeight: 600 },
+  h1: { fontSize: 22, fontWeight: 900, color: C.orange, marginBottom: 4 },
+  h2: { fontSize: 17, fontWeight: 900, color: C.orange, marginBottom: 12 },
+  h3: { fontSize: 15, fontWeight: 800, color: C.text, marginBottom: 4 },
+  row: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 },
+  divider: { border: "none", borderTop: `1px solid ${C.border}`, margin: "12px 0" },
+  badge: (c) => {
+    const map = { green: [C.green, "#0d2e1a"], red: [C.red, "#2e0d0d"], orange: [C.orangeL, "#2e1a0d"], gold: [C.gold, "#2e240d"], blue: [C.blue, "#0d1a2e"] };
+    const [col, bg] = map[c] || [C.muted, C.bg3];
+    return { display: "inline-block", borderRadius: 20, padding: "2px 10px", fontSize: 11, fontWeight: 700, background: bg, color: col };
+  },
+  tag: { background: `${C.orange}22`, color: C.orange, borderRadius: 6, padding: "2px 8px", fontSize: 11, fontWeight: 700, border: `1px solid ${C.orange}33` },
+  grid2: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 },
+  grid3: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 10 },
+  iBox: { background: C.bg2, borderRadius: 8, padding: "8px 10px" },
+  iKey: { color: C.dim, fontSize: 11, marginBottom: 2 },
+  iVal: { color: C.text, fontWeight: 700, fontSize: 14 },
+  toast: { position: "fixed", bottom: 24, left: "50%", transform: "translateX(-50%)", background: C.orange, color: "#fff", borderRadius: 24, padding: "10px 24px", fontWeight: 700, fontSize: 13, zIndex: 999, boxShadow: `0 4px 24px ${C.orange}66`, whiteSpace: "nowrap", maxWidth: "90vw", textAlign: "center" },
+  notifDot: { position: "absolute", top: -3, right: -3, width: 8, height: 8, background: C.red, borderRadius: "50%" },
+};
+
+// ─── COMPONENTS ───────────────────────────────────────────
+function Toast({ msg }) { return msg ? <div style={S.toast}>{msg}</div> : null; }
+
+function Countdown({ target, style }) {
+  const [ms, setMs] = useState(target - Date.now());
+  useEffect(() => { const t = setInterval(() => setMs(target - Date.now()), 1000); return () => clearInterval(t); }, [target]);
+  const urgent = ms < 10 * 60000 && ms > 0;
+  const live = ms <= 0;
+  return <span style={{ background: live ? C.red : urgent ? "#cc2200" : C.orange, color: "#fff", borderRadius: 8, padding: "3px 10px", fontWeight: 900, fontSize: 13, fontFamily: "monospace", ...style }}>
+    {live ? "🔴 LIVE" : `⏱ ${fmtMs(ms)}`}
+  </span>;
+}
+
+function SlotBar({ filled, total }) {
+  const pct = (filled / total) * 100;
+  return <div style={{ background: C.bg2, borderRadius: 6, height: 6, margin: "6px 0 3px", overflow: "hidden" }}>
+    <div style={{ width: `${pct}%`, height: "100%", background: pct >= 90 ? C.red : pct >= 60 ? C.orangeL : C.green, borderRadius: 6, transition: "width 0.5s" }} />
+  </div>;
+}
+
+function Avatar({ name, size = 36 }) {
+  return <div style={{ width: size, height: size, borderRadius: "50%", background: `linear-gradient(135deg,${C.orange},${C.gold})`, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: size * 0.4, color: "#fff", flexShrink: 0 }}>{name?.[0]?.toUpperCase() || "?"}</div>;
+}
+
+function StatCard({ label, value, color, icon }) {
+  return <div style={{ ...S.iBox, textAlign: "center" }}>
+    <div style={{ fontSize: 20, marginBottom: 2 }}>{icon}</div>
+    <div style={{ fontWeight: 900, fontSize: 18, color: color || C.orange }}>{value}</div>
+    <div style={{ fontSize: 11, color: C.muted }}>{label}</div>
+  </div>;
+}
+
+// ─── NOTIFICATIONS ─────────────────────────────────────────
+function NotificationsPanel({ notifs, onClose, onClear }) {
+  return <div style={{ position: "fixed", top: 52, right: 0, width: 320, maxHeight: "80vh", background: C.bg3, border: `1px solid ${C.border}`, borderRadius: "0 0 0 14px", zIndex: 300, overflow: "auto", boxShadow: `-4px 4px 24px #00000088` }}>
+    <div style={{ ...S.row, padding: "12px 14px", borderBottom: `1px solid ${C.border}` }}>
+      <span style={{ fontWeight: 800, fontSize: 14 }}>🔔 Notifications</span>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button style={S.btn("ghost")} onClick={onClear}>Clear</button>
+        <button style={S.btn("ghost")} onClick={onClose}>✕</button>
+      </div>
+    </div>
+    {notifs.length === 0 ? <div style={{ padding: 24, textAlign: "center", color: C.muted }}>No notifications</div> :
+      notifs.map((n, i) => <div key={i} style={{ padding: "12px 14px", borderBottom: `1px solid ${C.border}`, background: n.read ? "transparent" : `${C.orange}0a` }}>
+        <div style={{ fontSize: 13, fontWeight: n.read ? 400 : 700 }}>{n.title}</div>
+        <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{n.body}</div>
+        <div style={{ fontSize: 11, color: C.dim, marginTop: 4 }}>{n.time}</div>
+      </div>)
+    }
+  </div>;
+}
+
+// ─── HOME / TOURNAMENTS ────────────────────────────────────
+function TournamentCard({ t, onJoin, joined, showRoom }) {
+  const isFull = t.filled >= t.totalPlayers;
+  const spotsLeft = t.totalPlayers - t.filled;
+  const timeLeft = t.startTime - Date.now();
+  const roomVisible = timeLeft <= 10 * 60000;
+
+  return <div style={joined ? S.cardGreen : isFull ? S.card : S.cardHL}>
+    <div style={S.row}>
+      <div style={{ flex: 1 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 20 }}>{t.icon}</span>
+          <span style={{ ...S.h3, margin: 0 }}>{t.label}</span>
+          <span style={S.tag}>🗺 {t.map}</span>
+          {joined && <span style={S.badge("green")}>✓ JOINED</span>}
+          {isFull && !joined && <span style={S.badge("red")}>FULL</span>}
+          {t.resultUploaded && <span style={S.badge("gold")}>ENDED</span>}
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <Countdown target={t.startTime.getTime()} />
+          <span style={{ fontSize: 12, color: C.muted }}>🕐 {fmt(t.startTime)}</span>
+        </div>
+      </div>
+      <div style={{ textAlign: "right" }}>
+        <div style={{ fontSize: 10, color: C.dim }}>PRIZE</div>
+        <div style={{ fontSize: 22, fontWeight: 900, color: C.gold }}>₹{t.prize1st}</div>
+        {t.prize2nd > 0 && <div style={{ fontSize: 11, color: C.muted }}>2nd ₹{t.prize2nd}</div>}
+      </div>
+    </div>
+    <hr style={S.divider} />
+    <div style={S.grid3}>
+      <div style={S.iBox}><div style={S.iKey}>Entry</div><div style={{ ...S.iVal, color: C.orange }}>₹{t.entryFee}</div></div>
+      <div style={S.iBox}><div style={S.iKey}>Slots Left</div><div style={{ ...S.iVal, color: spotsLeft <= 2 ? C.red : C.text }}>{spotsLeft}/{t.totalPlayers}</div></div>
+      <div style={S.iBox}><div style={S.iKey}>Mode</div><div style={S.iVal}>{t.teamSize}v{t.teamSize}</div></div>
+    </div>
+    <SlotBar filled={t.filled} total={t.totalPlayers} />
+    <div style={{ fontSize: 11, color: C.dim, marginBottom: 10 }}>{t.filled} players joined</div>
+
+    {/* Room ID — only show 10min before */}
+    {joined && (
+      <div style={{ background: roomVisible && t.roomId ? "#001a0d" : "#1a1000", border: `1px solid ${roomVisible && t.roomId ? C.green : C.orangeL}44`, borderRadius: 8, padding: "10px 12px", marginBottom: 10, fontSize: 13 }}>
+        {t.roomId && roomVisible
+          ? <>
+            <div style={{ fontWeight: 800, color: C.green, marginBottom: 4 }}>🔑 Room Details (Abhi Join Karo!):</div>
+            <div style={{ fontSize: 16 }}>Room ID: <b style={{ color: C.orange }}>{t.roomId}</b></div>
+            <div style={{ fontSize: 16 }}>Password: <b style={{ color: C.orange }}>{t.roomPass}</b></div>
+          </>
+          : t.roomId && !roomVisible
+            ? <span style={{ color: C.orangeL }}>🔒 Room ID match se 10 min pehle unlock hogi ({fmt(t.startTime)} se pehle)</span>
+            : <span style={{ color: C.orangeL }}>⏳ Room ID admin share karega — 10 min pehle unlock hogi</span>
+        }
+      </div>
+    )}
+
+    {!joined && !isFull && !t.resultUploaded && (
+      <button style={S.btn("primary", true)} onClick={() => onJoin(t)}>🎮 Join — ₹{t.entryFee}</button>
+    )}
+    {isFull && !joined && <button style={{ ...S.btn("", true), cursor: "not-allowed" }} disabled>🚫 Full</button>}
+    {t.resultUploaded && <div style={{ textAlign: "center", color: C.muted, fontSize: 13 }}>Tournament Ended</div>}
+  </div>;
+}
+
+function Home({ tournaments, onJoin, myJoined }) {
+  const [filter, setFilter] = useState("all");
+  const filtered = filter === "all" ? tournaments : tournaments.filter(t => t.id.startsWith(filter));
+
+  return <div style={S.page}>
+    {/* Hero */}
+    <div style={{ background: "linear-gradient(135deg,#1a0028,#001a28)", border: `1px solid ${C.orange}`, borderRadius: 16, padding: "20px 16px", marginBottom: 16, textAlign: "center" }}>
+      <div style={{ fontSize: 10, color: C.orange, fontWeight: 700, letterSpacing: 3, marginBottom: 4 }}>🔥 FF ARENA — BERMUDA BATTLEGROUND</div>
+      <div style={{ fontSize: 26, fontWeight: 900 }}>KHELO · JEETO · WITHDRAW KARO</div>
+      <div style={{ fontSize: 12, color: C.muted, margin: "6px 0 14px" }}>₹30 entry · Har 30 min tournament · UPI withdrawal</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 8 }}>
+        {MODES.map(m => <div key={m.id} style={{ background: "#ffffff08", borderRadius: 10, padding: "8px 6px", border: `1px solid ${C.border}` }}>
+          <div style={{ fontSize: 16 }}>{m.icon}</div>
+          <div style={{ fontSize: 11, fontWeight: 800, color: C.text }}>{m.label}</div>
+          <div style={{ fontSize: 10, color: C.gold, marginTop: 2 }}>{m.prizeLabel}</div>
+        </div>)}
+      </div>
+    </div>
+
+    {/* Filter */}
+    <div style={{ display: "flex", gap: 6, marginBottom: 14, overflowX: "auto", paddingBottom: 4 }}>
+      {[{ id: "all", label: "All 🎮" }, ...MODES.map(m => ({ id: m.id, label: `${m.icon} ${m.label}` }))].map(f => (
+        <button key={f.id} style={{ padding: "7px 14px", borderRadius: 20, border: filter === f.id ? `2px solid ${C.orange}` : `1px solid ${C.border}`, background: filter === f.id ? `${C.orange}22` : C.bg2, color: filter === f.id ? C.orange : C.muted, fontWeight: 700, fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" }} onClick={() => setFilter(f.id)}>
+          {f.label}
+        </button>
+      ))}
+    </div>
+
+    <div style={S.h2}>Upcoming Tournaments</div>
+    {filtered.map(t => <TournamentCard key={t.id} t={t} onJoin={onJoin} joined={myJoined.includes(t.id)} />)}
+  </div>;
+}
+
+// ─── MY MATCHES ────────────────────────────────────────────
+function MyMatches({ tournaments, myJoined }) {
+  const mine = tournaments.filter(t => myJoined.includes(t.id));
+  return <div style={S.page}>
+    <div style={S.h2}>📋 My Matches ({mine.length})</div>
+    {mine.length === 0 && <div style={{ ...S.card, textAlign: "center", padding: 36 }}>
+      <div style={{ fontSize: 40, marginBottom: 8 }}>🎮</div>
+      <div style={{ color: C.muted }}>Koi match join nahi kiya abhi tak.</div>
+    </div>}
+    {mine.map(t => {
+      const timeLeft = t.startTime - Date.now();
+      const roomVisible = timeLeft <= 10 * 60000;
+      return <div key={t.id} style={S.cardHL}>
+        <div style={S.row}>
+          <div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
+              <span style={{ fontSize: 18 }}>{t.icon}</span><span style={S.h3}>{t.label}</span>
+            </div>
+            <span style={S.tag}>🗺 {t.map} · {fmt(t.startTime)}</span>
+          </div>
+          <Countdown target={t.startTime.getTime()} />
+        </div>
+        <hr style={S.divider} />
+        <div style={S.grid3}>
+          <div style={S.iBox}><div style={S.iKey}>Entry Paid</div><div style={{ ...S.iVal, color: C.red }}>₹{t.entryFee}</div></div>
+          <div style={S.iBox}><div style={S.iKey}>1st Prize</div><div style={{ ...S.iVal, color: C.gold }}>₹{t.prize1st}</div></div>
+          <div style={S.iBox}><div style={S.iKey}>Players</div><div style={S.iVal}>{t.filled}/{t.totalPlayers}</div></div>
+        </div>
+        <div style={{ background: t.roomId && roomVisible ? "#001a0d" : "#1a1000", border: `1px solid ${t.roomId && roomVisible ? C.green : C.orangeL}44`, borderRadius: 8, padding: "10px 12px", fontSize: 13 }}>
+          {t.roomId && roomVisible
+            ? <>
+              <div style={{ fontWeight: 800, color: C.green, marginBottom: 6 }}>🔑 Room Details:</div>
+              <div style={{ fontSize: 18 }}>Room ID: <b style={{ color: C.orange }}>{t.roomId}</b></div>
+              <div style={{ fontSize: 18 }}>Password: <b style={{ color: C.orange }}>{t.roomPass}</b></div>
+            </>
+            : t.roomId
+              ? <span style={{ color: C.orangeL }}>🔒 Room ID lock hai — {fmt(new Date(t.startTime - 10 * 60000))} par unlock hogi</span>
+              : <span style={{ color: C.orangeL }}>⏳ Room ID match se 10 min pehle dikhegi</span>
+          }
+        </div>
+        {t.resultUploaded && t.winners?.length > 0 && (
+          <div style={{ ...S.cardGreen, marginTop: 10, marginBottom: 0, padding: 12 }}>
+            <div style={{ fontWeight: 800, color: C.green, marginBottom: 6 }}>🏆 Result:</div>
+            {t.winners.map((w, i) => <div key={i} style={{ fontSize: 13, marginBottom: 3 }}>
+              {i === 0 ? "🥇" : "🥈"} {w.name} — <b style={{ color: C.gold }}>₹{w.prize}</b> {w.paid ? <span style={{ color: C.green }}>✅ Wallet mein</span> : ""}
+            </div>)}
+          </div>
+        )}
+      </div>;
+    })}
+  </div>;
+}
+
+// ─── LEADERBOARD ───────────────────────────────────────────
+function Leaderboard({ allPlayers }) {
+  const [tab, setTab] = useState("wins");
+  const sorted = [...allPlayers].sort((a, b) => tab === "wins" ? b.wins - a.wins : tab === "kills" ? b.kills - a.kills : b.earnings - a.earnings);
+  const medals = ["🥇", "🥈", "🥉"];
+
+  return <div style={S.page}>
+    <div style={S.h2}>🏆 Leaderboard</div>
+    <div style={{ display: "flex", background: C.bg2, borderRadius: 10, padding: 4, marginBottom: 16 }}>
+      {[["wins", "🏆 Wins"], ["kills", "💀 Kills"], ["earnings", "💰 Earnings"]].map(([id, label]) => (
+        <button key={id} style={{ flex: 1, padding: "8px 0", border: "none", borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: "pointer", background: tab === id ? C.orange : "transparent", color: tab === id ? "#fff" : C.muted, transition: "all 0.2s" }} onClick={() => setTab(id)}>{label}</button>
+      ))}
+    </div>
+
+    {/* Top 3 */}
+    {sorted.slice(0, 3).length > 0 && (
+      <div style={{ display: "flex", justifyContent: "center", gap: 12, marginBottom: 20, alignItems: "flex-end" }}>
+        {[sorted[1], sorted[0], sorted[2]].filter(Boolean).map((p, i) => {
+          const actualRank = p === sorted[0] ? 0 : p === sorted[1] ? 1 : 2;
+          const heights = [120, 148, 100];
+          return <div key={p.id} style={{ textAlign: "center", flex: 1 }}>
+            <div style={{ fontSize: 24, marginBottom: 4 }}>{medals[actualRank]}</div>
+            <Avatar name={p.name} size={actualRank === 0 ? 52 : 40} />
+            <div style={{ fontWeight: 800, fontSize: 12, marginTop: 4, color: actualRank === 0 ? C.gold : C.text }}>{p.name}</div>
+            <div style={{ background: actualRank === 0 ? `linear-gradient(to top,${C.orange},${C.gold})` : C.bg3, borderRadius: "8px 8px 0 0", height: heights[i], marginTop: 6, display: "flex", alignItems: "flex-start", justifyContent: "center", paddingTop: 8 }}>
+              <span style={{ fontWeight: 900, fontSize: 15, color: actualRank === 0 ? "#000" : C.gold }}>
+                {tab === "earnings" ? `₹${p[tab]}` : p[tab]}
+              </span>
+            </div>
+          </div>;
+        })}
+      </div>
+    )}
+
+    {/* Full list */}
+    {sorted.map((p, i) => (
+      <div key={p.id} style={{ ...S.card, display: "flex", alignItems: "center", gap: 12, padding: "12px 14px" }}>
+        <div style={{ width: 28, textAlign: "center", fontWeight: 900, fontSize: 16, color: i < 3 ? C.gold : C.muted }}>
+          {i < 3 ? medals[i] : `#${i + 1}`}
+        </div>
+        <Avatar name={p.name} size={36} />
+        <div style={{ flex: 1 }}>
+          <div style={{ fontWeight: 700 }}>{p.name}</div>
+          <div style={{ fontSize: 12, color: C.muted }}>FF UID: {p.uid}</div>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ fontWeight: 900, color: C.gold, fontSize: 16 }}>{tab === "earnings" ? `₹${p[tab]}` : p[tab]}</div>
+          <div style={{ fontSize: 11, color: C.muted }}>{tab}</div>
+        </div>
+      </div>
+    ))}
+    {allPlayers.length === 0 && <div style={{ ...S.card, textAlign: "center", color: C.muted, padding: 30 }}>Koi player nahi abhi tak.</div>}
+  </div>;
+}
+
+// ─── MATCH HISTORY ─────────────────────────────────────────
+function MatchHistory({ history }) {
+  return <div style={S.page}>
+    <div style={S.h2}>📜 Match History</div>
+    {history.length === 0 && <div style={{ ...S.card, textAlign: "center", color: C.muted, padding: 30 }}>
+      <div style={{ fontSize: 36, marginBottom: 8 }}>📋</div>Koi match complete nahi hua abhi tak.
+    </div>}
+    {history.map((m, i) => (
+      <div key={i} style={S.card}>
+        <div style={S.row}>
+          <div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
+              <span>{m.icon}</span><span style={S.h3}>{m.label}</span>
+            </div>
+            <span style={{ fontSize: 12, color: C.muted }}>📅 {fmtDate(new Date(m.date))} · {m.time}</span>
+          </div>
+          <span style={S.badge("gold")}>ENDED</span>
+        </div>
+        <hr style={S.divider} />
+        <div style={S.grid2}>
+          <div style={S.iBox}><div style={S.iKey}>Players</div><div style={S.iVal}>{m.playerCount}</div></div>
+          <div style={S.iBox}><div style={S.iKey}>Prize Pool</div><div style={{ ...S.iVal, color: C.gold }}>₹{m.totalPrize}</div></div>
+        </div>
+        {m.winners.map((w, wi) => (
+          <div key={wi} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: `1px solid ${C.border}` }}>
+            <span style={{ fontSize: 18 }}>{wi === 0 ? "🥇" : "🥈"}</span>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 700 }}>{w.name}</div>
+              <div style={{ fontSize: 11, color: C.muted }}>💀 {w.kills} kills</div>
+            </div>
+            <div style={{ fontWeight: 900, color: C.gold }}>₹{w.prize}</div>
+          </div>
+        ))}
+      </div>
+    ))}
+  </div>;
+}
+
+// ─── DEPOSIT ───────────────────────────────────────────────
+function DepositPage({ onSuccess }) {
+  const [step, setStep] = useState(1);
+  const [amount, setAmount] = useState("");
+  const [txnId, setTxnId] = useState("");
+  const [done, setDone] = useState(false);
+  const upiLink = `upi://pay?pa=${OWNER_UPI}&pn=FF+Arena&am=${amount}&cu=INR&tn=FF+Arena+Deposit`;
+
+  if (done) return <div style={S.page}>
+    <div style={{ ...S.cardGreen, textAlign: "center", padding: 32 }}>
+      <div style={{ fontSize: 48, marginBottom: 10 }}>✅</div>
+      <div style={{ fontSize: 18, fontWeight: 900, color: C.green }}>Request Submit!</div>
+      <div style={{ color: C.muted, fontSize: 13, marginTop: 6 }}>Admin verify karega — ₹{amount} 15-30 min mein wallet mein add ho jaega.</div>
+      <button style={{ ...S.btn("outline"), marginTop: 16 }} onClick={() => { setDone(false); setStep(1); setAmount(""); setTxnId(""); }}>+ Aur Deposit</button>
+    </div>
+  </div>;
+
+  return <div style={S.page}>
+    <div style={S.h2}>💳 Wallet mein Paisa Add Karo</div>
+
+    <div style={{ ...S.card, border: step >= 1 ? `1px solid ${C.orange}` : `1px solid ${C.border}` }}>
+      <div style={{ fontWeight: 800, color: C.orange, marginBottom: 10 }}>Step 1 — Amount</div>
+      <input style={S.input} type="number" placeholder="₹ Amount (Min ₹30)" value={amount} onChange={e => setAmount(e.target.value)} />
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+        {[30, 60, 100, 200, 500].map(a => <button key={a} style={{ ...S.btn("outline"), padding: "5px 12px", fontSize: 12 }} onClick={() => setAmount(String(a))}>₹{a}</button>)}
+      </div>
+      {Number(amount) >= 30 && <button style={S.btn("primary", true)} onClick={() => setStep(2)}>Next →</button>}
+    </div>
+
+    {step >= 2 && <div style={{ ...S.card, border: `1px solid ${C.green}44` }}>
+      <div style={{ fontWeight: 800, color: C.green, marginBottom: 10 }}>Step 2 — UPI se ₹{amount} Bhejo</div>
+      <div style={{ background: "#0d1a0d", border: `1px solid ${C.green}33`, borderRadius: 10, padding: 14, marginBottom: 12 }}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 4 }}>👇 Is UPI ID pe payment karo:</div>
+        <div style={{ fontSize: 20, fontWeight: 900, color: C.green, marginBottom: 10 }}>{OWNER_UPI}</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button style={S.btn("sm")} onClick={() => navigator.clipboard?.writeText(OWNER_UPI)}>📋 Copy UPI</button>
+          <a href={upiLink} style={{ ...S.btn("smg"), textDecoration: "none" }}>📲 Pay via UPI App</a>
+        </div>
+      </div>
+      <div style={{ background: "#1a1500", border: `1px solid ${C.gold}33`, borderRadius: 8, padding: "10px 12px", fontSize: 12, color: C.muted, marginBottom: 12 }}>
+        ⚠️ Exact amount bhejo: <b style={{ color: C.gold }}>₹{amount}</b><br />
+        ⚠️ Note mein likho: <b style={{ color: C.gold }}>FF Arena Deposit</b>
+      </div>
+      <button style={S.btn("primary", true)} onClick={() => setStep(3)}>✅ Payment Ho Gayi → Next</button>
+    </div>}
+
+    {step >= 3 && <div style={{ ...S.card, border: `1px solid ${C.orangeL}` }}>
+      <div style={{ fontWeight: 800, color: C.orangeL, marginBottom: 10 }}>Step 3 — Transaction ID Daalo</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>UPI app mein Transaction ID / UTR number hoga — woh yahan daalo.</div>
+      <input style={S.input} placeholder="e.g. 425678901234" value={txnId} onChange={e => setTxnId(e.target.value)} />
+      <button style={{ ...S.btn("primary", true), opacity: txnId.trim() ? 1 : 0.5 }} onClick={() => { if (txnId.trim()) { onSuccess(Number(amount), txnId); setDone(true); } }}>
+        🚀 Submit Deposit Request
+      </button>
+    </div>}
+  </div>;
+}
+
+// ─── WALLET ────────────────────────────────────────────────
+function WalletPage({ balance, transactions, onWithdraw }) {
+  const [show, setShow] = useState(false);
+  const [upi, setUpi] = useState(""); const [wAmt, setWAmt] = useState("");
+  const [err, setErr] = useState(""); const [done, setDone] = useState(false);
+
+  const submit = () => {
+    const a = Number(wAmt); setErr("");
+    if (!upi.trim()) return setErr("UPI ID daalo");
+    if (a < 100) return setErr("Minimum ₹100 hai");
+    if (a > 500) return setErr("Maximum ₹500 ek baar mein");
+    if (a > balance) return setErr("Wallet mein itna nahi hai");
+    onWithdraw(a, upi); setDone(true); setUpi(""); setWAmt("");
+    setTimeout(() => { setDone(false); setShow(false); }, 4000);
+  };
+
+  const totalWon = transactions.filter(t => t.type === "credit" && t.label.includes("Win")).reduce((s, t) => s + t.amount, 0);
+  const totalDeposit = transactions.filter(t => t.type === "credit" && t.label.includes("Deposit")).reduce((s, t) => s + t.amount, 0);
+
+  return <div style={S.page}>
+    <div style={{ ...S.cardHL, textAlign: "center", padding: "24px 16px" }}>
+      <div style={{ fontSize: 11, color: C.muted, letterSpacing: 2 }}>WALLET BALANCE</div>
+      <div style={{ fontSize: 44, fontWeight: 900, color: C.gold, margin: "6px 0" }}>₹{balance}</div>
+      <div style={{ fontSize: 12, color: C.dim }}>Min ₹100 · Max ₹500 withdrawal · 24hr processing</div>
+      <button style={{ ...S.btn("outline"), marginTop: 14 }} onClick={() => { setShow(!show); setDone(false); setErr(""); }}>↑ Withdraw Karo</button>
+    </div>
+
+    <div style={S.grid3}>
+      <StatCard icon="🏆" label="Total Won" value={`₹${totalWon}`} color={C.gold} />
+      <StatCard icon="💳" label="Deposited" value={`₹${totalDeposit}`} color={C.blue} />
+      <StatCard icon="💰" label="Balance" value={`₹${balance}`} color={C.green} />
+    </div>
+
+    {/* Withdrawal rules */}
+    <div style={{ background: "#0d1a0d", border: `1px solid ${C.green}33`, borderRadius: 10, padding: "10px 14px", marginBottom: 14, fontSize: 13 }}>
+      <b style={{ color: C.green }}>💸 Withdrawal Rules:</b>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8 }}>
+        {[["Min Amount", "₹100"], ["Max Amount", "₹500"], ["Processing", "24 Hours"], ["Mode", "UPI / Paytm"]].map(([k, v]) => (
+          <div key={k} style={S.iBox}><div style={S.iKey}>{k}</div><div style={{ ...S.iVal, color: C.gold }}>{v}</div></div>
+        ))}
+      </div>
+    </div>
+
+    {show && !done && <div style={S.card}>
+      <div style={{ ...S.h3, marginBottom: 12 }}>💸 Withdrawal Request</div>
+      <label style={S.label}>Apna UPI ID</label>
+      <input style={S.input} placeholder="name@upi ya 9999999999@paytm" value={upi} onChange={e => { setUpi(e.target.value); setErr(""); }} />
+      <label style={S.label}>Amount (₹100–₹500)</label>
+      <input style={S.input} type="number" placeholder="₹ Amount" value={wAmt} onChange={e => { setWAmt(e.target.value); setErr(""); }} />
+      <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+        {[100, 200, 300, 500].map(a => <button key={a} style={{ ...S.btn("outline"), padding: "4px 10px", fontSize: 12 }} onClick={() => setWAmt(String(Math.min(a, balance)))} >₹{a}</button>)}
+      </div>
+      {err && <div style={{ color: C.red, fontSize: 13, background: "#2e0d0d", borderRadius: 8, padding: "8px 12px", marginBottom: 10 }}>❌ {err}</div>}
+      {upi && Number(wAmt) >= 100 && !err && <div style={{ ...S.iBox, marginBottom: 10, fontSize: 13 }}>
+        <div>💸 ₹{wAmt} → <b style={{ color: C.green }}>{upi}</b></div>
+        <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>⏱ 24 ghante ke andar process hoga</div>
+      </div>}
+      <button style={S.btn("primary", true)} onClick={submit}>Submit Request</button>
+    </div>}
+
+    {done && <div style={{ ...S.cardGreen, textAlign: "center", padding: 24 }}>
+      <div style={{ fontSize: 36, marginBottom: 8 }}>✅</div>
+      <div style={{ fontWeight: 800, color: C.green }}>Withdrawal Submit!</div>
+      <div style={{ color: C.muted, fontSize: 13, marginTop: 4 }}>24 ghante ke andar aapke UPI mein aayega.</div>
+    </div>}
+
+    <div style={S.h2}>🧾 Transactions</div>
+    {transactions.length === 0 && <div style={{ ...S.card, textAlign: "center", color: C.muted }}>Koi transaction nahi.</div>}
+    {transactions.map((tx, i) => <div key={i} style={{ ...S.card, display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px" }}>
+      <div>
+        <div style={{ fontWeight: 700, fontSize: 13 }}>{tx.label}</div>
+        <div style={{ fontSize: 11, color: C.dim }}>{tx.time}</div>
+        {tx.status && <span style={{ ...S.badge(tx.status === "approved" ? "green" : tx.status === "pending" ? "orange" : "blue"), fontSize: 10, marginTop: 4, display: "inline-block" }}>● {tx.status}</span>}
+      </div>
+      <div style={{ fontWeight: 900, fontSize: 17, color: tx.type === "credit" ? C.green : C.red }}>{tx.type === "credit" ? "+" : "-"}₹{tx.amount}</div>
+    </div>)}
+  </div>;
+}
+
+// ─── ADMIN PANEL ───────────────────────────────────────────
+function AdminPanel({ tournaments, setTournaments, pendingDeposits, onApproveDeposit, pendingWD, onApproveWD, matchHistory, setMatchHistory, allPlayers, setAllPlayers, addNotif, addTransaction, setBalance, registeredUsers }) {
+  const [activeTab, setActiveTab] = useState("players");
+  const [roomInputs, setRoomInputs] = useState({});
+  const [resultInputs, setResultInputs] = useState({});
+  const [newT, setNewT] = useState({ mode: "1v1", date: "", time: "" });
+  const [playerSearch, setPlayerSearch] = useState("");
+
+  const shareRoom = (id) => {
+    const r = roomInputs[id];
+    if (!r?.id || !r?.pass) return;
+    setTournaments(prev => prev.map(t => t.id === id ? { ...t, roomId: r.id, roomPass: r.pass } : t));
+    addNotif("🔑 Room ID Ready!", `${id} ka room details 10 min mein unlock hoga`, true);
+  };
+
+  const uploadResult = (t) => {
+    const r = resultInputs[t.id];
+    if (!r?.w1) return;
+    const winners = [{ name: r.w1, kills: Number(r.k1 || 0), prize: t.prize1st }];
+    if (t.prize2nd > 0 && r.w2) winners.push({ name: r.w2, kills: Number(r.k2 || 0), prize: t.prize2nd });
+
+    // Add to match history
+    setMatchHistory(prev => [{
+      id: t.id, icon: t.icon, label: t.label, map: t.map,
+      date: Date.now(), time: fmt(t.startTime),
+      playerCount: t.filled, totalPrize: t.prize1st + t.prize2nd,
+      winners
+    }, ...prev]);
+
+    // Update leaderboard
+    winners.forEach(w => {
+      setAllPlayers(prev => {
+        const existing = prev.find(p => p.name === w.name);
+        if (existing) return prev.map(p => p.name === w.name ? { ...p, wins: p.wins + 1, kills: p.kills + w.kills, earnings: p.earnings + w.prize } : p);
+        return [...prev, { id: Date.now(), name: w.name, uid: "FF" + Math.floor(Math.random() * 99999), wins: 1, kills: w.kills, earnings: w.prize }];
+      });
+      // Add to wallet + transaction
+      addTransaction({ label: `🏆 Tournament Win — ${t.label}`, type: "credit", amount: w.prize, time: "Abhi", status: "approved" });
+      setBalance(b => b + w.prize);
+    });
+
+    setTournaments(prev => prev.map(x => x.id === t.id ? { ...x, resultUploaded: true, winners } : x));
+    addNotif("🏆 Result Announced!", `${t.label} ka result aa gaya — check karo!`, true);
+  };
+
+  const adminTabs = [
+    { id: "players", label: `👥 Players (${registeredUsers.length})` },
+    { id: "deposits", label: `💳 Deposits${pendingDeposits.length ? ` (${pendingDeposits.length})` : ""}` },
+    { id: "withdrawals", label: `💸 Withdraw${pendingWD.length ? ` (${pendingWD.length})` : ""}` },
+    { id: "rooms", label: "🔑 Room IDs" },
+    { id: "results", label: "🏅 Results" },
+    { id: "create", label: "➕ Create" },
+  ];
+
+  return <div style={S.page}>
+    <div style={S.h2}>🛠️ Admin Panel</div>
+
+    <div style={{ display: "flex", gap: 6, marginBottom: 14, overflowX: "auto", paddingBottom: 4 }}>
+      {adminTabs.map(t => <button key={t.id} style={{ ...S.btn(activeTab === t.id ? "primary" : "ghost"), whiteSpace: "nowrap", padding: "7px 14px", fontSize: 12 }} onClick={() => setActiveTab(t.id)}>{t.label}</button>)}
+    </div>
+
+    {/* PLAYERS */}
+    {activeTab === "players" && <div>
+      {/* Stats row */}
+      <div style={S.grid3}>
+        <StatCard icon="👥" label="Total Registered" value={registeredUsers.length} color={C.green} />
+        <StatCard icon="🎮" label="Active Players" value={allPlayers.length} color={C.orange} />
+        <StatCard icon="📅" label="Today Joined" value={registeredUsers.filter(u => u.joinedOn.includes(new Date().toLocaleDateString("en-IN",{day:"2-digit",month:"short"}))).length} color={C.blue} />
+      </div>
+
+      {/* Search */}
+      <input
+        style={{ ...S.input, marginBottom: 12 }}
+        placeholder="🔍 Name ya phone se search karo..."
+        value={playerSearch}
+        onChange={e => setPlayerSearch(e.target.value)}
+      />
+
+      {/* Header */}
+      <div style={{ background: C.orange, borderRadius: "10px 10px 0 0", padding: "10px 14px", display: "grid", gridTemplateColumns: "32px 1fr 1fr 1fr", gap: 8 }}>
+        <div style={{ fontSize: 12, fontWeight: 800, color: "#fff" }}>#</div>
+        <div style={{ fontSize: 12, fontWeight: 800, color: "#fff" }}>Name</div>
+        <div style={{ fontSize: 12, fontWeight: 800, color: "#fff" }}>Phone</div>
+        <div style={{ fontSize: 12, fontWeight: 800, color: "#fff" }}>Joined On</div>
+      </div>
+
+      {/* Player rows */}
+      <div style={{ border: `1px solid ${C.border}`, borderTop: "none", borderRadius: "0 0 10px 10px", overflow: "hidden" }}>
+        {registeredUsers
+          .filter(u => !playerSearch || u.name.toLowerCase().includes(playerSearch.toLowerCase()) || u.phone.includes(playerSearch))
+          .map((u, i) => (
+          <div key={u.id} style={{ display: "grid", gridTemplateColumns: "32px 1fr 1fr 1fr", gap: 8, padding: "11px 14px", background: i % 2 === 0 ? C.card : C.bg2, borderBottom: `1px solid ${C.border}`, alignItems: "center" }}>
+            <div style={{ fontWeight: 700, color: C.muted, fontSize: 13 }}>{i + 1}</div>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>{u.name}</div>
+              <div style={{ fontSize: 10, color: C.dim }}>UID: {u.uid}</div>
+            </div>
+            <div style={{ fontSize: 13, color: C.muted }}>
+              {"📱 " + u.phone.slice(0, 4) + "••••" + u.phone.slice(-2)}
+            </div>
+            <div style={{ fontSize: 11, color: C.dim }}>{u.joinedOn}</div>
+          </div>
+        ))}
+        {registeredUsers.filter(u => !playerSearch || u.name.toLowerCase().includes(playerSearch.toLowerCase()) || u.phone.includes(playerSearch)).length === 0 && (
+          <div style={{ padding: 24, textAlign: "center", color: C.muted }}>Koi player nahi mila.</div>
+        )}
+      </div>
+
+      <div style={{ marginTop: 10, textAlign: "right", fontSize: 12, color: C.muted }}>
+        Total: <b style={{ color: C.green }}>{registeredUsers.length} registered players</b>
+      </div>
+    </div>}
+
+    {/* DEPOSITS */}
+    {activeTab === "deposits" && <div>
+      <div style={S.h3}>Pending Deposits ({pendingDeposits.length})</div>
+      {pendingDeposits.length === 0 && <div style={{ ...S.card, color: C.muted, textAlign: "center" }}>Koi pending deposit nahi.</div>}
+      {pendingDeposits.map((d, i) => <div key={i} style={S.card}>
+        <div style={S.row}>
+          <div>
+            <div style={{ fontWeight: 800, color: C.gold, fontSize: 18 }}>₹{d.amount}</div>
+            <div style={{ fontSize: 12, color: C.muted }}>UTR: <b>{d.txnId}</b></div>
+            <div style={{ fontSize: 11, color: C.dim }}>{d.time}</div>
+          </div>
+          <button style={S.btn("smg")} onClick={() => onApproveDeposit(i)}>✅ Approve</button>
+        </div>
+      </div>)}
+    </div>}
+
+    {/* WITHDRAWALS */}
+    {activeTab === "withdrawals" && <div>
+      <div style={S.h3}>Withdrawal Requests ({pendingWD.length})</div>
+      {pendingWD.length === 0 && <div style={{ ...S.card, color: C.muted, textAlign: "center" }}>Koi request nahi.</div>}
+      {pendingWD.map((w, i) => <div key={i} style={S.card}>
+        <div style={S.row}>
+          <div>
+            <div style={{ fontWeight: 800, color: C.gold, fontSize: 18 }}>₹{w.amount}</div>
+            <div style={{ fontSize: 12, color: C.green }}>→ {w.upi}</div>
+            <div style={{ fontSize: 11, color: C.orangeL }}>⏱ 24hr ke andar bhejo</div>
+          </div>
+          <button style={S.btn("smg")} onClick={() => onApproveWD(i)}>✅ Bhej Diya</button>
+        </div>
+      </div>)}
+    </div>}
+
+    {/* ROOM IDs */}
+    {activeTab === "rooms" && <div>
+      <div style={{ background: "#0d1a0d", border: `1px solid ${C.green}33`, borderRadius: 10, padding: "10px 14px", marginBottom: 14, fontSize: 13, color: C.muted }}>
+        🔒 Room ID players ko <b style={{ color: C.green }}>match se 10 min pehle</b> automatically unlock hogi.
+      </div>
+      {tournaments.filter(t => !t.resultUploaded).map(t => <div key={t.id} style={S.card}>
+        <div style={{ fontWeight: 700, marginBottom: 4 }}>{t.icon} {t.label} · {fmt(t.startTime)}</div>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>{t.filled}/{t.totalPlayers} players joined</div>
+        {t.roomId
+          ? <div style={{ color: C.green, fontSize: 13 }}>✅ Room ID: <b>{t.roomId}</b> | Pass: <b>{t.roomPass}</b></div>
+          : <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <input style={{ ...S.input, width: 120, margin: 0, fontSize: 12, padding: "7px 10px" }} placeholder="Room ID" value={roomInputs[t.id]?.id || ""} onChange={e => setRoomInputs(p => ({ ...p, [t.id]: { ...p[t.id], id: e.target.value } }))} />
+            <input style={{ ...S.input, width: 110, margin: 0, fontSize: 12, padding: "7px 10px" }} placeholder="Password" value={roomInputs[t.id]?.pass || ""} onChange={e => setRoomInputs(p => ({ ...p, [t.id]: { ...p[t.id], pass: e.target.value } }))} />
+            <button style={S.btn("sm")} onClick={() => shareRoom(t.id)}>📤 Save</button>
+          </div>}
+      </div>)}
+    </div>}
+
+    {/* RESULTS */}
+    {activeTab === "results" && <div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 12 }}>Match complete hone ke baad result upload karo — winner ka prize wallet mein add ho jaega.</div>
+      {tournaments.filter(t => !t.resultUploaded).map(t => <div key={t.id} style={S.card}>
+        <div style={{ fontWeight: 700, marginBottom: 8 }}>{t.icon} {t.label} · {fmt(t.startTime)}</div>
+        <div style={S.grid2}>
+          <div>
+            <label style={S.label}>🥇 1st — Player/Team Name</label>
+            <input style={S.input} placeholder="Winner naam" value={resultInputs[t.id]?.w1 || ""} onChange={e => setResultInputs(p => ({ ...p, [t.id]: { ...p[t.id], w1: e.target.value } }))} />
+            <label style={S.label}>💀 Kills</label>
+            <input style={{ ...S.input, marginBottom: 0 }} type="number" placeholder="0" value={resultInputs[t.id]?.k1 || ""} onChange={e => setResultInputs(p => ({ ...p, [t.id]: { ...p[t.id], k1: e.target.value } }))} />
+          </div>
+          {t.prize2nd > 0 && <div>
+            <label style={S.label}>🥈 2nd — Player/Team Name</label>
+            <input style={S.input} placeholder="2nd naam" value={resultInputs[t.id]?.w2 || ""} onChange={e => setResultInputs(p => ({ ...p, [t.id]: { ...p[t.id], w2: e.target.value } }))} />
+            <label style={S.label}>💀 Kills</label>
+            <input style={{ ...S.input, marginBottom: 0 }} type="number" placeholder="0" value={resultInputs[t.id]?.k2 || ""} onChange={e => setResultInputs(p => ({ ...p, [t.id]: { ...p[t.id], k2: e.target.value } }))} />
+          </div>}
+        </div>
+        <div style={{ ...S.iBox, marginBottom: 10, marginTop: 4 }}>
+          <div style={{ fontSize: 12 }}>🥇 Prize: <b style={{ color: C.gold }}>₹{t.prize1st}</b>{t.prize2nd > 0 ? ` · 🥈 ₹${t.prize2nd}` : ""}</div>
+        </div>
+        <button style={S.btn("primary", true)} onClick={() => uploadResult(t)}>📤 Upload Result & Pay Winners</button>
+      </div>)}
+      {tournaments.filter(t => !t.resultUploaded).length === 0 && <div style={{ ...S.card, textAlign: "center", color: C.muted }}>Sab results upload ho gaye!</div>}
+    </div>}
+
+    {/* CREATE */}
+    {activeTab === "create" && <div style={S.card}>
+      <div style={S.h3}>➕ Custom Tournament Create Karo</div>
+      <label style={S.label}>Mode</label>
+      <select style={S.input} value={newT.mode} onChange={e => setNewT(p => ({ ...p, mode: e.target.value }))}>
+        {MODES.map(m => <option key={m.id} value={m.id}>{m.icon} {m.label} — {m.prizeLabel}</option>)}
+      </select>
+      <label style={S.label}>Date</label>
+      <input style={S.input} type="date" value={newT.date} onChange={e => setNewT(p => ({ ...p, date: e.target.value }))} />
+      <label style={S.label}>Time</label>
+      <input style={S.input} type="time" value={newT.time} onChange={e => setNewT(p => ({ ...p, time: e.target.value }))} />
+      <button style={S.btn("primary", true)} onClick={() => {
+        if (!newT.date || !newT.time) return;
+        const mode = MODES.find(m => m.id === newT.mode);
+        const startTime = new Date(`${newT.date}T${newT.time}`);
+        const t = { id: `custom-${Date.now()}`, ...mode, map: "Bermuda", startTime, filled: 0, roomId: "", roomPass: "", resultUploaded: false, winners: [] };
+        setTournaments(prev => [...prev, t].sort((a, b) => a.startTime - b.startTime));
+        setNewT({ mode: "1v1", date: "", time: "" });
+        addNotif("🆕 New Tournament!", `${mode.label} — ${fmt(startTime)} pe new tournament!`, true);
+      }}>🚀 Create Tournament</button>
+    </div>}
+  </div>;
+}
+
+// ─── PROFILE ───────────────────────────────────────────────
+function ProfilePage({ user, allPlayers, matchHistory }) {
+  const me = allPlayers.find(p => p.name === user.name) || { wins: 0, kills: 0, earnings: 0 };
+  const myHistory = matchHistory.filter(m => m.winners.some(w => w.name === user.name));
+  return <div style={S.page}>
+    <div style={{ ...S.cardHL, textAlign: "center", padding: "24px 16px" }}>
+      <Avatar name={user.name} size={72} />
+      <div style={{ fontSize: 20, fontWeight: 900, marginTop: 10 }}>{user.name}</div>
+      <div style={{ color: C.muted, fontSize: 13 }}>FF UID: {user.uid}</div>
+      <div style={{ color: C.muted, fontSize: 12, marginTop: 2 }}>📱 {user.phone}</div>
+    </div>
+    <div style={S.grid3}>
+      <StatCard icon="🏆" label="Wins" value={me.wins} color={C.gold} />
+      <StatCard icon="💀" label="Kills" value={me.kills} color={C.red} />
+      <StatCard icon="💰" label="Earned" value={`₹${me.earnings}`} color={C.green} />
+    </div>
+    <div style={S.h2}>Recent Wins</div>
+    {myHistory.length === 0 && <div style={{ ...S.card, textAlign: "center", color: C.muted }}>Koi win nahi abhi tak. Tournament join karo!</div>}
+    {myHistory.slice(0, 5).map((m, i) => <div key={i} style={{ ...S.card, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <div>
+        <div style={{ fontWeight: 700 }}>{m.icon} {m.label}</div>
+        <div style={{ fontSize: 12, color: C.muted }}>{fmtDate(new Date(m.date))}</div>
+      </div>
+      <span style={S.badge("gold")}>🥇 Won</span>
+    </div>)}
+  </div>;
+}
+
+// ─── LOGIN ─────────────────────────────────────────────────
+function LoginPage({ onLogin }) {
+  const [isReg, setIsReg] = useState(false);
+  const [f, setF] = useState({ name: "", uid: "", phone: "", pass: "" });
+  const [err, setErr] = useState("");
+
+  const submit = () => {
+    if (isReg && (!f.name.trim() || !f.uid.trim())) return setErr("Naam aur UID required hai");
+    if (!f.phone.trim() || f.phone.length < 10) return setErr("Valid phone number daalo");
+    if (!f.pass.trim() || f.pass.length < 4) return setErr("Password min 4 characters");
+    onLogin(
+      { name: f.name || "Player", uid: f.uid || "FF" + f.phone.slice(-5), phone: f.phone },
+      isReg // true = naya registration
+    );
+  };
+
+  return <div style={{ ...S.app, display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", padding: 20 }}>
+    <div style={{ width: "100%", maxWidth: 360 }}>
+      <div style={{ textAlign: "center", marginBottom: 24 }}>
+        <div style={{ fontSize: 38, fontWeight: 900, color: C.orange, letterSpacing: 3 }}>🔥 FF ARENA</div>
+        <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>Bermuda · Win Real Cash · UPI Withdrawal</div>
+      </div>
+      <div style={{ ...S.card, padding: 22 }}>
+        <div style={{ display: "flex", background: C.bg2, borderRadius: 8, padding: 4, marginBottom: 16 }}>
+          {["Login", "Register"].map((t, i) => <button key={t} style={{ flex: 1, padding: "8px 0", border: "none", borderRadius: 6, fontWeight: 700, fontSize: 13, cursor: "pointer", background: (isReg ? i === 1 : i === 0) ? C.orange : "transparent", color: (isReg ? i === 1 : i === 0) ? "#fff" : C.muted }} onClick={() => { setIsReg(i === 1); setErr(""); }}>{t}</button>)}
+        </div>
+        {isReg && <>
+          <label style={S.label}>Full Name</label>
+          <input style={S.input} placeholder="Aapka naam" value={f.name} onChange={e => setF(p => ({ ...p, name: e.target.value }))} />
+          <label style={S.label}>Free Fire UID</label>
+          <input style={S.input} placeholder="FF UID number" value={f.uid} onChange={e => setF(p => ({ ...p, uid: e.target.value }))} />
+        </>}
+        <label style={S.label}>Phone Number</label>
+        <input style={S.input} placeholder="10 digit number" value={f.phone} onChange={e => setF(p => ({ ...p, phone: e.target.value }))} />
+        <label style={S.label}>Password</label>
+        <input style={S.input} type="password" placeholder="••••••••" value={f.pass} onChange={e => setF(p => ({ ...p, pass: e.target.value }))} />
+        {err && <div style={{ color: C.red, fontSize: 13, background: "#2e0d0d", borderRadius: 8, padding: "8px 12px", marginBottom: 10 }}>❌ {err}</div>}
+        <button style={S.btn("primary", true)} onClick={submit}>{isReg ? "🚀 Account Banao" : "🎮 Login Karo"}</button>
+      </div>
+    </div>
+  </div>;
+}
+
+// ─── MAIN APP ──────────────────────────────────────────────
+const SAMPLE_PLAYERS = [
+  { id: 1, name: "SnipeKing_FF", uid: "FF123456", wins: 24, kills: 187, earnings: 1850 },
+  { id: 2, name: "RushMaster99", uid: "FF234567", wins: 18, kills: 143, earnings: 1350 },
+  { id: 3, name: "HeadShot_X", uid: "FF345678", wins: 15, kills: 121, earnings: 1050 },
+  { id: 4, name: "GrenadeGod", uid: "FF456789", wins: 11, kills: 98, earnings: 780 },
+  { id: 5, name: "SniperQueen", uid: "FF567890", wins: 8, kills: 76, earnings: 550 },
+];
+
+const SAMPLE_HISTORY = [
+  { id: "h1", icon: "⚔️", label: "1 vs 1", map: "Bermuda", date: Date.now() - 3600000, time: "6:00 PM", playerCount: 2, totalPrize: 50, winners: [{ name: "SnipeKing_FF", kills: 1, prize: 50 }] },
+  { id: "h2", icon: "🛡️", label: "4 vs 4 Clash", map: "Bermuda", date: Date.now() - 7200000, time: "5:00 PM", playerCount: 8, totalPrize: 180, winners: [{ name: "Team Alpha", kills: 18, prize: 180 }] },
+];
+
+function App() {
+  const [loggedIn, setLoggedIn] = useState(false);
+  const [user, setUser] = useState(null);
+  const [tab, setTab] = useState("home");
+  const [tournaments, setTournaments] = useState(() => generateTournaments());
+  const [myJoined, setMyJoined] = useState([]);
+  const [balance, setBalance] = useState(0);
+  const [transactions, setTransactions] = useState([]);
+  const [pendingDeposits, setPendingDeposits] = useState([]);
+  const [pendingWD, setPendingWD] = useState([]);
+  const [matchHistory, setMatchHistory] = useState(SAMPLE_HISTORY);
+  const [allPlayers, setAllPlayers] = useState(SAMPLE_PLAYERS);
+  const [registeredUsers, setRegisteredUsers] = useState([
+    { id: 1, name: "DemoPlayer1", phone: "9876543210", uid: "FF11111", joinedOn: "20 Jun, 10:00 AM" },
+    { id: 2, name: "DemoPlayer2", phone: "9123456789", uid: "FF22222", joinedOn: "20 Jun, 11:30 AM" },
+  ]);
+  const [notifs, setNotifs] = useState([{ title: "👋 Welcome to FF Arena!", body: "Join tournaments aur jeeto cash!", time: "Now", read: false }]);
+  const [showNotifs, setShowNotifs] = useState(false);
+  const [toast, setToast] = useState("");
+
+  useEffect(() => {
+    const i = setInterval(() => { setTournaments(generateTournaments()); setMyJoined([]); }, 30 * 60 * 1000);
+    return () => clearInterval(i);
+  }, []);
+
+  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(""), 3500); };
+
+  const addNotif = (title, body, unread = true) => {
+    setNotifs(p => [{ title, body, time: fmt(new Date()), read: !unread }, ...p]);
+  };
+
+  const addTransaction = (tx) => setTransactions(p => [tx, ...p]);
+
+  const handleJoin = (t) => {
+    if (balance < t.entryFee) { showToast("❌ Wallet mein paisa nahi! Deposit karo."); setTab("deposit"); return; }
+    if (myJoined.includes(t.id)) return;
+    setBalance(b => b - t.entryFee);
+    setMyJoined(p => [...p, t.id]);
+    setTournaments(prev => prev.map(x => x.id === t.id ? { ...x, filled: Math.min(x.filled + 1, x.totalPlayers) } : x));
+    addTransaction({ label: `Joined: ${t.label}`, type: "debit", amount: t.entryFee, time: fmt(new Date()), status: "completed" });
+    addNotif(`✅ ${t.label} Joined!`, `Match ${fmt(t.startTime)} par — Room ID 10 min pehle dikhega`, true);
+    showToast(`✅ ${t.label} join ho gaya! All the best 🎮`);
+    setTab("myMatches");
+  };
+
+  const handleDepositRequest = (amount, txnId) => {
+    setPendingDeposits(p => [...p, { amount, txnId, time: fmt(new Date()) }]);
+    addTransaction({ label: `Deposit Request — UTR: ${txnId}`, type: "credit", amount, time: fmt(new Date()), status: "pending" });
+    addNotif("💳 Deposit Submitted", `₹${amount} request sent — admin verify karega`, false);
+  };
+
+  const handleApproveDeposit = (i) => {
+    const d = pendingDeposits[i];
+    setBalance(b => b + d.amount);
+    setPendingDeposits(p => p.filter((_, idx) => idx !== i));
+    setTransactions(prev => prev.map(tx => tx.label?.includes(d.txnId) ? { ...tx, status: "approved" } : tx));
+    showToast(`✅ ₹${d.amount} wallet mein add!`);
+  };
+
+  const handleWithdraw = (amt, upi) => {
+    setBalance(b => b - amt);
+    setPendingWD(p => [...p, { amount: amt, upi, time: fmt(new Date()) }]);
+    addTransaction({ label: `Withdrawal → ${upi}`, type: "debit", amount: amt, time: fmt(new Date()), status: "processing" });
+    addNotif("💸 Withdrawal Request", `₹${amt} → ${upi} — 24hr mein process hoga`, false);
+  };
+
+  const handleApproveWD = (i) => {
+    const w = pendingWD[i];
+    setPendingWD(p => p.filter((_, idx) => idx !== i));
+    showToast(`✅ ₹${w.amount} bhej diya ${w.upi} ko!`);
+  };
+
+  const unreadCount = notifs.filter(n => !n.read).length;
+
+  const TABS = [
+    { id: "home", label: "🏠 Home" },
+    { id: "myMatches", label: "📋 Matches" },
+    { id: "leaderboard", label: "🏆 Board" },
+    { id: "history", label: "📜 History" },
+    { id: "deposit", label: "💳 Deposit" },
+    { id: "wallet", label: "💰 Wallet" },
+    { id: "profile", label: "👤 Profile" },
+    { id: "admin", label: "🛠️ Admin" },
+  ];
+
+  if (!loggedIn) return <LoginPage onLogin={(u, isNew) => {
+    setUser(u);
+    setLoggedIn(true);
+    if (isNew) {
+      const now = new Date();
+      const timeStr = now.toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) + ", " + now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+      setRegisteredUsers(prev => [...prev, { id: Date.now(), name: u.name, phone: u.phone, uid: u.uid, joinedOn: timeStr }]);
+    }
+  }} />;
+
+  return <div style={S.app}>
+    <style>{`*{box-sizing:border-box}input,select{outline:none}input:focus,select:focus{border-color:${C.orange}!important}::-webkit-scrollbar{width:4px;height:4px}::-webkit-scrollbar-thumb{background:${C.orange};border-radius:4px}select{appearance:none}`}</style>
+
+    <nav style={S.nav}>
+      <div style={S.navLogo}>🔥 FF Arena</div>
+      <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+        <div style={{ background: C.bg2, border: `1px solid ${C.orange}`, borderRadius: 20, padding: "4px 14px", fontSize: 14, color: C.gold, fontWeight: 700, cursor: "pointer" }} onClick={() => setTab("wallet")}>💰 ₹{balance}</div>
+        <div style={{ position: "relative", cursor: "pointer" }} onClick={() => setShowNotifs(!showNotifs)}>
+          <div style={{ width: 32, height: 32, background: C.bg2, border: `1px solid ${C.border}`, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16 }}>🔔</div>
+          {unreadCount > 0 && <div style={{ ...S.notifDot, width: 16, height: 16, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 9, fontWeight: 900, top: -4, right: -4 }}>{unreadCount}</div>}
+        </div>
+        <Avatar name={user?.name} size={32} />
+      </div>
+    </nav>
+
+    {showNotifs && <NotificationsPanel notifs={notifs} onClose={() => setShowNotifs(false)} onClear={() => { setNotifs([]); setShowNotifs(false); }} />}
+
+    <div style={S.tabs}>
+      {TABS.map(t => <button key={t.id} style={S.tab(tab === t.id)} onClick={() => { setTab(t.id); setShowNotifs(false); }}>{t.label}</button>)}
+    </div>
+
+    {tab === "home" && <Home tournaments={tournaments} onJoin={handleJoin} myJoined={myJoined} />}
+    {tab === "myMatches" && <MyMatches tournaments={tournaments} myJoined={myJoined} />}
+    {tab === "leaderboard" && <Leaderboard allPlayers={allPlayers} />}
+    {tab === "history" && <MatchHistory history={matchHistory} />}
+    {tab === "deposit" && <DepositPage onSuccess={handleDepositRequest} />}
+    {tab === "wallet" && <WalletPage balance={balance} transactions={transactions} onWithdraw={handleWithdraw} />}
+    {tab === "profile" && <ProfilePage user={user} allPlayers={allPlayers} matchHistory={matchHistory} />}
+    {tab === "admin" && <AdminPanel tournaments={tournaments} setTournaments={setTournaments} pendingDeposits={pendingDeposits} onApproveDeposit={handleApproveDeposit} pendingWD={pendingWD} onApproveWD={handleApproveWD} matchHistory={matchHistory} setMatchHistory={setMatchHistory} allPlayers={allPlayers} setAllPlayers={setAllPlayers} addNotif={addNotif} addTransaction={addTransaction} setBalance={setBalance} registeredUsers={registeredUsers} />}
+
+    <Toast msg={toast} />
+  </div>;
+}
